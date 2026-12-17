@@ -1,0 +1,6 @@
+downloads/
+dist/
+*.zip
+dpiscord-path.txt
+*.bak*
+*.log

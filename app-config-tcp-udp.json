@@ -1,0 +1,33 @@
+{
+  "logLevel": "Info",
+  "bypassLan": true,
+  "proxies": [
+    {
+      "id": "dpiscord-roblox",
+      "enabled": true,
+      "appNames": [
+        "RobloxPlayerBeta",
+        "RobloxStudioBeta",
+        "RobloxPlayerInstaller",
+        "RobloxStudioInstaller",
+        "RobloxPlayerLauncher",
+        "RobloxStudioLauncherBeta"
+      ],
+      "includeChildren": true,
+      "socks5ProxyEndpoint": "127.0.0.1:8849",
+      "socks5Transport": "TCP",
+      "supportedProtocols": [
+        "TCP",
+        "UDP"
+      ],
+      "supportedAddressFamilies": [
+        "IPv4",
+        "IPv6"
+      ]
+    }
+  ],
+  "excludes": [],
+  "dns": {
+    "mode": "Direct"
+  }
+}
