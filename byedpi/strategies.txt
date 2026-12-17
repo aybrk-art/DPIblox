@@ -1,0 +1,24 @@
+-r 1+s
+-o 1+s -d 3+s -a 1
+-a2 -o1 -s4 -s6
+--tlsrec -5+s
+--oob 1+s --oob-data a
+--disoob -5 --oob-data a
+-s1 -At -d2 -f-1 -r1+s -An
+-q1 -ea
+-d9+s -s25+s -t5 -At -q20+s -r1+h
+-r 2+sm
+-r 1+s -At,r,s
+--split 1 --disorder 3+s --mod-http=h,d --auto=torst --tlsrec 1+s
+-d1 -s3+s -a1
+-o1 -s4 -s6 -a1
+-o1 -r-5+se -a1
+-f-1+sm -t7 -m2 -a1
+-d1 -s1+s -r1+s -f-1 -t8 -a1
+-f-1 -t8 -n google.com -s1+s -a1
+-n google.com -Qr -f-1 -r1+s -a1
+-o1 -d1 -r1+s -S -s1+s -d3+s -a1
+--fake -1 --ttl 8 --split 1+s --disorder 3+s -a1
+--proto udp --udp-fake 3 --auto none --proto tls,http --oob 4+hm --auto none
+--proto udp --udp-fake 5 --auto none --proto tls,http --tlsrec 9+n --oob 9+ne --oob-data \x48 --auto none
+--proto udp --udp-fake 6 --auto none --proto tls,http --tlsrec 1+nm --tlsrec 10+nm --oob -5+se --auto none

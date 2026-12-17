@@ -11,7 +11,10 @@
         "RobloxPlayerInstaller",
         "RobloxStudioInstaller",
         "RobloxPlayerLauncher",
-        "RobloxStudioLauncherBeta"
+        "RobloxStudioLauncherBeta",
+        "Bloxstrap",
+        "Fishstrap",
+        "ROBLOXCORPORATION.ROBLOX"
       ],
       "includeChildren": true,
       "socks5ProxyEndpoint": "127.0.0.1:8849",

@@ -1,7 +1,7 @@
 ﻿#Requires -Version 5.1
 $ErrorActionPreference = 'Stop'
 
-# Yönetici (Admin) yetkisi kontrolü
+# Yonetici (Admin) yetkisi kontrolu
 $currentPrincipal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
 if (-not $currentPrincipal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     Write-Host "[*] Yonetici izni isteniyor (UAC)..." -ForegroundColor Yellow
@@ -38,7 +38,7 @@ function Get-ProxiFyreDir {
 }
 
 Write-Host "============================================================" -ForegroundColor Cyan
-Write-Host "  DPIblox Kurulumu (DPIscord 127.0.0.1:8849 + ProxiFyre)" -ForegroundColor Cyan
+Write-Host "  DPIblox v1.1.0 Kurulumu (DPIscord Uyumlu + Bagimsiz Mod)" -ForegroundColor Cyan
 Write-Host "  Sadece Roblox & Roblox Studio | Diger oyunlara 0 etki" -ForegroundColor Cyan
 Write-Host "============================================================" -ForegroundColor Cyan
 Write-Host ""
@@ -46,7 +46,7 @@ Write-Host ""
 # 1. ProxiFyre kurulu mu kontrol et
 $pfDir = Get-ProxiFyreDir
 if (-not $pfDir) {
-    Write-Host "[1/4] ProxiFyre bulunamadi. Resmi kurulum indiriliyor (v$ProxiFyreVer)..." -ForegroundColor Yellow
+    Write-Host "[1/5] ProxiFyre bulunamadi. Resmi kurulum indiriliyor (v$ProxiFyreVer)..." -ForegroundColor Yellow
     $dlDir = Join-Path $RootDir "downloads"
     if (-not (Test-Path $dlDir)) { New-Item -ItemType Directory -Path $dlDir | Out-Null }
 
@@ -77,12 +77,12 @@ if (-not $pfDir) {
         exit 1
     }
 } else {
-    Write-Host "[1/4] ProxiFyre zaten kurulu: $pfDir" -ForegroundColor Green
+    Write-Host "[1/5] ProxiFyre zaten kurulu: $pfDir" -ForegroundColor Green
 }
 
-# 2. app-config.json kopyala
+# 2. app-config.json kopyala ve ProxiFyreService baslat
 Write-Host ""
-Write-Host "[2/4] Roblox & Roblox Studio yapilandirmasi uygulaniyor..." -ForegroundColor Yellow
+Write-Host "[2/5] Roblox & Roblox Studio yapilandirmasi uygulaniyor..." -ForegroundColor Yellow
 $targetConfig = Join-Path $pfDir "app-config.json"
 
 $svcObj = Get-Service -Name "ProxiFyreService" -ErrorAction SilentlyContinue
@@ -100,46 +100,88 @@ if (Test-Path $targetConfig) {
 Copy-Item -Path $ConfigSource -Destination $targetConfig -Force
 Write-Host "[+] app-config.json kopyalandi -> $targetConfig" -ForegroundColor Green
 
-# Servisi baslat
 $svcObj = Get-Service -Name "ProxiFyreService" -ErrorAction SilentlyContinue
 if ($svcObj) {
-    Start-Service -Name "ProxiFyreService"
-    Start-Sleep -Seconds 2
-    $svcObj = Get-Service -Name "ProxiFyreService"
-    Write-Host "[+] ProxiFyreService durumu: $($svcObj.Status)" -ForegroundColor Green
+    if ($svcObj.StartType -eq 'Disabled') {
+        Set-Service -Name "ProxiFyreService" -StartupType Automatic
+    }
+    try {
+        Start-Service -Name "ProxiFyreService"
+        Start-Sleep -Seconds 2
+        $svcObj = Get-Service -Name "ProxiFyreService"
+        Write-Host "[+] ProxiFyreService durumu: $($svcObj.Status)" -ForegroundColor Green
+    } catch {
+        Write-Host "[!] ProxiFyreService baslatilamadi: $($_.Exception.Message)" -ForegroundColor Red
+        Write-Host "    Ilk kurulumdan sonra bilgisayari yeniden baslatmaniz gerekebilir." -ForegroundColor Yellow
+    }
 } else {
     Write-Host "[!] ProxiFyreService bulunamadi. ProxiFyre arayuzunden servisi etkinlestirebilirsiniz." -ForegroundColor Yellow
 }
 
-# 3. DPIscord tuneli kontrolu
+# 3. Tunel kontrolu (DPIscord varsa onu kullanir, yoksa Bagimsiz Modu otomatik kurar!)
 Write-Host ""
-Write-Host "[3/4] DPIscord tuneli (127.0.0.1:8849) kontrol ediliyor..." -ForegroundColor Yellow
+Write-Host "[3/5] Yerel DPI tuneli (127.0.0.1:8849) hazirlaniyor..." -ForegroundColor Yellow
 $listen8849 = Get-NetTCPConnection -LocalPort 8849 -State Listen -ErrorAction SilentlyContinue
 if (-not $listen8849) {
-    Write-Host "    DPIscord su an acik degil, Discord'suz tunel baslatiliyor..." -ForegroundColor Yellow
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "start-tunnel.ps1") -NoPause
 } else {
-    Write-Host "[+] DPIscord zaten calisiyor (127.0.0.1:8849) - dokunulmadi." -ForegroundColor Green
+    Write-Host "[+] Tunel zaten calisiyor (127.0.0.1:8849) - dokunulmadi." -ForegroundColor Green
 }
 
-# 4. Opsiyonel sifreli DNS (DoH) - GoodbyeDPI kapatildiginda DNS zehirlenmesi olmamasi icin
+# 4. Bagimsiz modda kurulduysa Windows acilisina ekleme secenegi
 Write-Host ""
-Write-Host "[4/4] Sifreli DNS (Cloudflare DoH 1.1.1.1) Ayari (Opsiyonel)" -ForegroundColor Yellow
-Write-Host "    GoodbyeDPI'i kapattiginizda ISS'niz DNS engeli uyguluyorsa" -ForegroundColor Gray
-Write-Host "    Windows'un yerlesik sifreli DNS (DoH - 1.1.1.1) ozelligi gerekir." -ForegroundColor Gray
+$isStandalone = Test-Path (Join-Path $RootDir "byedpi\ciadpi.exe")
+if ($isStandalone) {
+    Write-Host "[4/5] Windows Acilisina Ekleme (Bagimsiz Mod)" -ForegroundColor Yellow
+    Write-Host "    DPIscord kurulu olmadigi icin PC her acildiginda DPIblox tunelinin" -ForegroundColor Gray
+    Write-Host "    otomatik (arka planda sessizce) baslamasini ister misiniz?" -ForegroundColor Gray
+    $startupAns = Read-Host "Baslangica eklensin mi? (E/H)"
+    if ($startupAns -match '^[Ee]$') {
+        $startupDir = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Startup"
+        $lnkPath = Join-Path $startupDir "DPIblox Tunel.lnk"
+        $ws = New-Object -ComObject WScript.Shell
+        $sc = $ws.CreateShortcut($lnkPath)
+        $sc.TargetPath = "powershell.exe"
+        $sc.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSScriptRoot\start-tunnel.ps1`" -Silent"
+        $sc.WorkingDirectory = $RootDir
+        $sc.WindowStyle = 7
+        $sc.Save()
+        Write-Host "[+] Baslangica eklendi: $lnkPath" -ForegroundColor Green
+    }
+} else {
+    Write-Host "[4/5] DPIscord ile ortak mod aktif (ek baslangic kisayoluna gerek yok)." -ForegroundColor Green
+}
+
+# 5. Opsiyonel sifreli DNS (DoH)
+Write-Host ""
+Write-Host "[5/5] Sifreli DNS (DoH) Ayari (Opsiyonel)" -ForegroundColor Yellow
+Write-Host "    ISS'niz DNS engeli uyguluyorsa Windows'un yerlesik sifreli DNS (DoH) ozelligi gerekir." -ForegroundColor Gray
 Write-Host "    (Oyun pingini artirmaz, sadece alan adlarini guvenli cozer.)" -ForegroundColor Gray
-$dnsChoice = Read-Host "Aktif ag bagdastiricisina Cloudflare DoH (1.1.1.1 / 1.0.0.1) uygulansin mi? (E/H)"
-if ($dnsChoice -match '^[Ee]$') {
+Write-Host "    [1] Cloudflare DoH (1.1.1.1 / 1.0.0.1) - Onerilen" -ForegroundColor White
+Write-Host "    [2] Google DoH     (8.8.8.8 / 8.8.4.4) - Cloudflare sorun cikarirsa" -ForegroundColor White
+Write-Host "    [H] Degistirme" -ForegroundColor DarkGray
+$dnsChoice = Read-Host "Seciminiz (1 / 2 / H)"
+
+if ($dnsChoice -eq '1' -or $dnsChoice -eq '2') {
     $activeAdapter = Get-NetAdapter | Where-Object { $_.Status -eq 'Up' -and $_.InterfaceDescription -notmatch 'VirtualBox|VMware|Hyper-V|Loopback|Wintun' } | Select-Object -First 1
     if ($activeAdapter) {
         Write-Host "    Bagdastirici: $($activeAdapter.Name)" -ForegroundColor Cyan
-        Set-DnsClientServerAddress -InterfaceIndex $activeAdapter.ifIndex -ServerAddresses @("1.1.1.1", "1.0.0.1")
+        if ($dnsChoice -eq '1') {
+            $ips = @("1.1.1.1", "1.0.0.1")
+            $tpl = "https://cloudflare-dns.com/dns-query"
+            $label = "Cloudflare DoH (1.1.1.1 / 1.0.0.1)"
+        } else {
+            $ips = @("8.8.8.8", "8.8.4.4")
+            $tpl = "https://dns.google/dns-query"
+            $label = "Google DoH (8.8.8.8 / 8.8.4.4)"
+        }
+        Set-DnsClientServerAddress -InterfaceIndex $activeAdapter.ifIndex -ServerAddresses $ips
         try {
-            netsh dns add encryption server=1.1.1.1 dohtemplate=https://cloudflare-dns.com/dns-query autoupgrade=yes udpfallback=no | Out-Null
-            netsh dns add encryption server=1.0.0.1 dohtemplate=https://cloudflare-dns.com/dns-query autoupgrade=yes udpfallback=no | Out-Null
-            Write-Host "[+] Cloudflare DoH (1.1.1.1 / 1.0.0.1) etkinlestirildi." -ForegroundColor Green
+            netsh dns add encryption server=$($ips[0]) dohtemplate=$tpl autoupgrade=yes udpfallback=no | Out-Null
+            netsh dns add encryption server=$($ips[1]) dohtemplate=$tpl autoupgrade=yes udpfallback=no | Out-Null
+            Write-Host "[+] $label etkinlestirildi." -ForegroundColor Green
         } catch {
-            Write-Host "[!] DoH sablonu eklenirken uyari olustu, yine de 1.1.1.1 DNS atandi." -ForegroundColor Yellow
+            Write-Host "[!] DoH sablonu eklenirken uyari olustu, yine de DNS atandi." -ForegroundColor Yellow
         }
     } else {
         Write-Host "[!] Aktif fiziksel ag bagdastiricisi bulunamadi." -ForegroundColor Red
@@ -151,5 +193,5 @@ Write-Host "=== Baglanti Testi ===" -ForegroundColor Cyan
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "status.ps1") -NoPause
 
 Write-Host ""
-Write-Host "Kurulum tamamlandi! Artik GoodbyeDPI'i kapatip Roblox ve Roblox Studio'yu deneyebilirsiniz." -ForegroundColor Green
+Write-Host "Kurulum tamamlandi! Artik Roblox ve Roblox Studio'yu deneyebilirsiniz." -ForegroundColor Green
 Read-Host "Cikmak icin Enter'a basin"
