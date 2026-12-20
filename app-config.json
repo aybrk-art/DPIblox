@@ -3,9 +3,16 @@
   "bypassLan": true,
   "proxies": [
     {
-      "id": "dpiscord-roblox",
+      "id": "dpiblox-unified",
       "enabled": true,
       "appNames": [
+        "\\Discord\\",
+        "\\DiscordPTB\\",
+        "\\DiscordCanary\\",
+        "Discord",
+        "DiscordPTB",
+        "DiscordCanary",
+        "\\Roblox\\",
         "RobloxPlayerBeta",
         "RobloxStudioBeta",
         "RobloxPlayerInstaller",
@@ -28,7 +35,11 @@
       ]
     }
   ],
-  "excludes": [],
+  "excludes": [
+    "ciadpi",
+    "sing-box",
+    "DPIblox"
+  ],
   "dns": {
     "mode": "Direct"
   }

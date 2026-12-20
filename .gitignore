@@ -4,6 +4,7 @@ dist/
 dpiscord-path.txt
 *.bak*
 *.log
+DPIblox.exe
 byedpi/ciadpi.exe
 byedpi/sing-box.exe
 byedpi/strategy.txt

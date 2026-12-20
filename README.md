@@ -1,119 +1,95 @@
-# DPIblox
+# DPIblox v2.0
 
-Windows’ta **sadece Roblox ve Roblox Studio** trafiğini yerel ByeDPI + şifreli DoT DNS tüneli (`127.0.0.1:8849`) üzerinden geçiren uygulama bazlı (split-tunnel) yardımcı araç.
+Windows’ta **PC açılır açılmaz otomatik başlayan**, sağ alt görev çubuğunda hafif bir sistem tepsisi simgesiyle çalışan ve **yalnızca Discord, Roblox ve Roblox Studio** trafiğini yerel ByeDPI + şifreli DoT DNS tünelinden (`127.0.0.1:8849`) geçiren birleşik araç.
 
-**İki modda otomatik çalışır:**
-* **DPIscord kuruluysa:** Mevcut **[DPIscord](https://github.com/alimali54/DPIscord)** kurulumunuza dokunmadan onun `127.0.0.1:8849` tünelini paylaşır.
-* **DPIscord kurulu değilse (Bağımsız Mod — v1.1.0+):** Resmi **ByeDPI (`ciadpi.exe`)** ve **sing-box (`sing-box.exe`)** dosyalarını otomatik indirir (SHA-256 doğrulamalı), internet hattınıza uygun çalışan Roblox stratejisini kendisi bulur ve tüneli kurar.
-
-> Diğer oyunlara (CS2, Valorant, LoL, Steam vb.) veya sistem geneline dokunmaz; **izin listesi (whitelist)** ile yalnızca Roblox & Roblox Studio süreçlerini yönlendirir.
+> **Diğer oyunlara (CS2, Valorant, LoL, Steam vb.) sıfır etki (0 ms ek ping).**  
+> **Başka bir DPI aracına (DPIscord, GoodbyeDPI, Zapret vb.) gerek yoktur** — aksine kurulum sırasında çakışan eski araçları ve Discord içindeki `version.dll` enjeksiyonlarını otomatik temizler.
 
 ---
 
 ## Özellikler
 
-* **DPIscord Zorunlu Değil (v1.1.0+):** DPIscord kurulu olmayan bilgisayarlarda kendi ByeDPI + sing-box tünelini otomatik kurar ve ISS hattına uygun stratejiyi seçer. DPIscord kuruluysa mevcut kurulumla %100 uyumlu ortak çalışır.
-* **Diğer Oyunlara Sıfır Etki:** Sadece `app-config.json` içindeki Roblox & Roblox Studio uygulamaları (Bloxstrap, Fishstrap ve Microsoft Store sürümü dâhil) tünele girer; diğer tüm oyunlar ve uygulamalar normal internetinizden çıkar (**0 ms ek ping**).
-* **Roblox Oyun İçi Pingi Artmaz:** Varsayılan ayar (`TCP` modu) giriş, API, asset indirme, Roblox Studio ve WebView2 trafiğini tünelden geçirir; **oyun içi UDP (RakNet) trafiği doğrudan çıkar**.
-* **Hyperion (Byfron) Anti-Cheat Güvenli:** Roblox klasörüne DLL bırakmaz veya sürece DLL enjekte etmez; ağ katmanında resmi **[ProxiFyre](https://github.com/wiresock/proxifyre)** (Windows Packet Filter) kullanır.
-* **Tek Tıkla Aç / Kapat:** `3-Roblox-DPI-Ac-Kapat.bat` servisi açarken tünel kapalıysa onu da otomatik başlatır.
-* **Şifreli DNS Seçeneği:** Kurulum sırasında isteğe bağlı **Cloudflare DoH (`1.1.1.1`)** veya **Google DoH (`8.8.8.8`)** etkinleştirilebilir.
+* **Tek Sistem = Discord + Roblox + Roblox Studio:** Normal Discord kısayolundan açılır; `Update.exe`, `app-*` ve yeni `phoenix-*` sürümleri dâhil olduğu için **"Update Failed" hatası vermez**.
+* **PC Açılınca Otomatik Başlar:**
+  * `ProxiFyreService` (`Automatic`) ve `DPIblox-Tunnel` (`AtStartup`) **oturum açılmadan önce** başlar — Windows’a giriş yaptığınız anda Discord’un kendi otomatik başlatması bile ilk denemede bağlanır.
+  * `DPIblox-Tray` oturum açılışında sağ alt saat yanına **yeşil `D` simgesini** getirir (UAC penceresi çıkarmadan aç/kapat kontrolü).
+* **Ultra Düşük RAM Kullanımı (~45–60 MB Toplam):**
+  * `DPIblox.exe` (yerel C# WinForms tepsi uygulaması, ~21 KB): ~10–15 MB
+  * `ciadpi.exe` (ByeDPI): ~3–6 MB
+  * `sing-box.exe`: ~20–30 MB
+  * `ProxiFyreService`: ~10–15 MB
+* **Diğer Oyunlara ve Oyun İçi Ping’e 0 Etki:** Yalnızca izin listesindeki (whitelist) Discord, Roblox, Roblox Studio, Bloxstrap, Fishstrap ve Microsoft Store Roblox süreçlerinin **TCP** trafiği tünellenir; diğer tüm oyunlar ve Roblox/Discord **UDP** (oyun + ses) trafiği doğrudan çıkar.
+* **Hyperion (Byfron) Anti-Cheat Güvenli:** Ne Roblox’a ne Discord’a DLL enjekte etmez; ağ katmanında resmi **[ProxiFyre](https://github.com/wiresock/proxifyre)** (Windows Packet Filter) kullanır.
+* **Otomatik İyileştirme (Watchdog):** Arka planda `ciadpi.exe` veya `sing-box.exe` kapanırsa tepsi uygulaması otomatik olarak sessizce yeniden başlatır.
 
 ---
 
 ## Çalışma Mantığı
 
 ```text
-[RobloxPlayerBeta / RobloxStudioBeta / Bloxstrap + Alt Süreçler (WebView2)]
+[Discord (Update.exe / Discord.exe) + RobloxPlayerBeta + RobloxStudioBeta + WebView2]
       │
-      ▼  (ProxiFyre — yalnızca listedeki Roblox süreçlerinin TCP trafiği)
-[sing-box (127.0.0.1:8849 — Şifreli DoT DNS)]      ← DPIscord veya DPIblox Bağımsız
-      │
-      ▼
-[ByeDPI / ciadpi (127.0.0.1:8848 — Çalışan strateji)]
+      ▼  (ProxiFyreService — yalnızca listedeki uygulamaların TCP trafiği)
+[sing-box.exe (127.0.0.1:8849 — Şifreli DoT DNS)]
       │
       ▼
-[Roblox Sunucuları]
+[ciadpi.exe / ByeDPI (127.0.0.1:8848 — Hattınıza özel çalışan strateji)]
+      │
+      ▼
+[Discord & Roblox Sunucuları]
 
-Diğer tüm oyunlar ve Roblox oyun içi UDP (RakNet) ──► Doğrudan internet (0 ms ek gecikme)
+Diğer tüm oyunlar + Roblox/Discord UDP trafiği ──► Doğrudan internet (0 ms ek gecikme)
 ```
 
 ---
 
-## Gereksinimler
+## Sağ Alt Sistem Tepsisi (`DPIblox.exe`) Menüsü
 
-* Windows 10 / 11 (x64)
-* Kurulum için Yönetici (UAC) izni (ProxiFyre kurulumu ve servis yönetimi için)
-* *(İsteğe bağlı)* Mevcut **[alimali54/DPIscord](https://github.com/alimali54/DPIscord)** kurulumu — yoksa DPIblox bağımsız modu otomatik devreye girer.
+Sağ alt görev çubuğundaki **`D`** simgesi (Yeşil: Aktif, Sarı: Kısmi, Gri: Durduruldu):
+* **Çift Tıkla / Durum ve RAM Bilgisi:** Tüm bileşenlerin durumunu, aktif stratejiyi ve anlık toplam RAM kullanımını gösterir.
+* **Korumayı Durdur / Başlat:** Tek tıkla tüm arka planı durdurur veya başlatır.
+* **Tüneli Yeniden Başlat:** `ciadpi`, `sing-box` ve `ProxiFyreService` bileşenlerini temizce yeniler.
+* **Bağlantı Testi (Discord + Roblox):** `updates.discord.com`, `discord.com`, `www.roblox.com` ve `apis.roblox.com` erişimini test eder.
+* **Stratejiyi Yeniden Bul:** ISS değiştirdiğinizde hattınız için yeni çalışan stratejiyi otomatik bulur.
+* **Windows Açılışında Başlat:** Otomatik başlatmayı tek tıkla açıp kapatır.
+* **Çıkış (Arka Planı Kapat):** Tüm arka plan süreçlerini durdurup tamamen çıkar.
 
 ---
 
 ## Kurulum
 
-1. **[Releases](https://github.com/aybrk-art/DPIblox/releases/latest)** sayfasından en güncel `DPIblox-v*.zip` dosyasını indirip **bir klasöre çıkarın** *(ZIP içinden direkt çalıştırmayın)*.
+1. **[Releases](https://github.com/aybrk-art/DPIblox/releases/latest)** sayfasından `DPIblox-v2.0.0.zip` dosyasını indirip kalıcı bir klasöre (ör. `C:\DPIblox`) çıkarın *(ZIP içinden direkt çalıştırmayın)*.
 2. **`1-Kurulum.bat`** dosyasına çift tıklayın (Yönetici/UAC izni verin):
-   * Sistemde kurulu değilse resmi **ProxiFyre v2.11.0** kurulumunu indirir (SHA-256 doğrulamalı) ve kurulum ekranını açar.
-   * Roblox & Roblox Studio yapılandırmasını (`app-config.json`) otomatik uygulayıp `ProxiFyreService` servisini başlatır.
-   * Bilgisayarda **DPIscord** varsa onun tünelini kullanır; **yoksa** resmi **ByeDPI** ve **sing-box**’ı indirip hattınıza uygun stratejiyi otomatik bulur (isterseniz Windows başlangıcına da ekler).
-   * Son adımda şifreli DNS için **1 (Cloudflare DoH)** veya **2 (Google DoH)** seçmeniz önerilir (ISS DNS engeline takılmamak için; oyun pingini artırmaz).
-3. Bilgisayarınızda çalışan bir **`goodbyedpi.exe`** varsa artık kapatabilirsiniz.
-4. Roblox veya Roblox Studio’yu açıp kullanabilirsiniz *(CMD penceresini işlem bitince kapatabilirsiniz, her şey arka planda çalışır)*.
+   * Çakışan eski DPI servislerini (`GoodbyeDPI`, `WinDivert`) ve Discord içindeki eski `version.dll` / `drover.ini` dosyalarını temizler.
+   * Kurulu değilse resmi **ProxiFyre v2.11.0** kurulumunu (SHA-256 doğrulamalı) indirip kurar ve birleşik `app-config.json` ayarını uygular.
+   * Resmi **ByeDPI v0.17.3** ve **sing-box v1.14.9** dosyalarını (SHA-256 doğrulamalı) indirir ve hattınızda hem Discord hem Roblox’u açan stratejiyi otomatik bulur.
+   * Windows açılışında otomatik başlatma (`DPIblox-Tunnel` + `DPIblox-Tray`) ve isteğe bağlı şifreli DNS (**Cloudflare `1.1.1.1`** veya **Google `8.8.8.8` DoH**) kurulumunu tamamlar.
+   * Sağ alt simgeyi başlatır — işlem bitince CMD penceresini kapatabilirsiniz.
 
 ---
 
-## Günlük Kullanım
+## Tarayıcıdan `roblox.com` Açmak İçin (İsteğe Bağlı)
 
-* **DPIscord + Roblox birlikte kullanıyorsanız:** Sadece normal **`Discord (DPI)`** kısayolunu açmanız yeterli; Roblox & Roblox Studio otomatik bağlanır.
-* **DPIscord’suz (Bağımsız Mod) kullanıyorsanız:** Kurulumda başlangıca eklediyseniz hiçbir şey açmanıza gerek yok. Eklemediyseniz **`2-Tunel-Baslat-Discordsuz.bat`** dosyasını çalıştırıp pencereyi kapatabilirsiniz.
-* **Başka oyuna girmeden önce geçici kapatmak isterseniz:** **`3-Roblox-DPI-Ac-Kapat.bat`** ile tek tıkla durdurup tekrar açabilirsiniz.
-
----
-
-## Tarayıcıdan `roblox.com` Açmak İçin (1 Dakikalık Ayar)
-
-Web üzerinden giriş yapmak veya tarayıcıdan oyun/Studio başlatmak için tarayıcınıza **FoxyProxy** (veya **SwitchyOmega**) eklentisini kurup yalnızca Roblox alan adlarını `127.0.0.1:8849` adresine yönlendirebilirsiniz:
-
-* **Proxy Türü:** `SOCKS5` (veya `HTTP`)
-* **Sunucu:** `127.0.0.1` | **Port:** `8849`
-* **Desenler (Patterns):**
-  * `*.roblox.com`
-  * `*.rbxcdn.com`
-  * `*.robloxlabs.com`
-
-Bu sayede tarayıcınızda yalnızca Roblox siteleri tünele girer, diğer tüm siteler doğrudan açılır.
-
----
-
-## Paket İçeriği
-
-| Dosya | Açıklama |
-| :--- | :--- |
-| `1-Kurulum.bat` | ProxiFyre kurulumu, Roblox/Studio yapılandırması, DPIscord yoksa otomatik bağımsız ByeDPI + sing-box kurulumu ve opsiyonel DoH ayarı. |
-| `2-Tunel-Baslat-Discordsuz.bat` | DPIscord veya bağımsız DPIblox tünelini (`ciadpi` + `sing-box`) arka planda başlatır. Tünel zaten açıksa dokunmaz. |
-| `3-Roblox-DPI-Ac-Kapat.bat` | `ProxiFyreService` servisini tek tıkla açıp kapatır (açarken tünel kapalıysa onu da başlatır). |
-| `4-Durum-Kontrol.bat` | Tünel modu, portlar (`8848`/`8849`), ProxiFyre servisi, GoodbyeDPI çakışması ve `roblox.com` bağlantısını kontrol eder. |
-| `app-config.json` | Varsayılan **TCP-only** Roblox & Roblox Studio yapılandırması (0 ek oyun pingi). |
-| `app-config-tcp-udp.json` | ISS’niz UDP oyun sunucularını da engelliyorsa kullanabileceğiniz **TCP + UDP** alternatifi. |
+Tarayıcınızdan da `roblox.com`’a girmek isterseniz **FoxyProxy** veya **SwitchyOmega** eklentisine yalnızca şu kuralı ekleyin:
+* **SOCKS5 / HTTP:** `127.0.0.1` | **Port:** `8849`
+* **Desenler:** `*.roblox.com`, `*.rbxcdn.com`, `*.robloxlabs.com`
 
 ---
 
 ## Sorun Giderme
 
-* **Oyuna bağlanırken hata alıyorsanız (`Error 279 / 277` — UDP engeli):** `app-config-tcp-udp.json` dosyasını `app-config.json` olarak kopyalayıp `1-Kurulum.bat` dosyasını tekrar çalıştırın (veya ProxiFyre arayüzünden kurala `UDP` seçeneğini ekleyip **Apply & Restart** deyin).
-* **ISS değiştirdiyseniz ve bağımsız modda yeni strateji bulmak istiyorsanız:** `byedpi\strategy.txt` dosyasını silip `2-Tunel-Baslat-Discordsuz.bat` dosyasını tekrar çalıştırın.
-* **Cloudflare DoH (`1.1.1.1`) ISS’nizde sorun çıkarıyorsa:** `1-Kurulum.bat`’ı tekrar çalıştırıp DNS adımında **2 (Google DoH `8.8.8.8`)** seçin.
-* **Kaldırma:** Windows **Ayarlar > Uygulamalar** menüsünden **ProxiFyre** (ve isterseniz **Windows Packet Filter**) uygulamasını kaldırabilir, `DPIblox` klasörünü silebilirsiniz. DPIscord kurulumunuz etkilenmez.
+* **Oyuna girerken hata (`Error 279 / 277` — UDP engeli):** `app-config-tcp-udp.json` dosyasını `app-config.json` olarak kopyalayıp `1-Kurulum.bat`’ı tekrar çalıştırın.
+* **ISS değiştirdiyseniz:** Sağ alt simgeye sağ tıklayıp **Stratejiyi Yeniden Bul** deyin.
+* **Tamamen kaldırmak için:** **`5-Kaldir.bat`** dosyasını çalıştırın (ve isterseniz Windows Ayarlar > Uygulamalar üzerinden ProxiFyre’ı kaldırın).
 
 ---
 
 ## Kaynaklar ve Teşekkür (Credits)
 
-Bu proje aşağıdaki açık kaynak projeler üzerine kuruludur:
-
-* **[alimali54/DPIscord](https://github.com/alimali54/DPIscord)** — ByeDPI + sing-box mimarisi ve Türkiye ISS strateji listesi ilhamı
 * **[wiresock/proxifyre](https://github.com/wiresock/proxifyre)** — Uygulama bazlı transparent SOCKS5 yönlendirici
 * **[hufrea/byedpi](https://github.com/hufrea/byedpi)** — DPI bypass motoru (`ciadpi`)
 * **[sagernet/sing-box](https://github.com/sagernet/sing-box)** — Şifreli DoT DNS ve yerel proxy katmanı
+* **[alimali54/DPIscord](https://github.com/alimali54/DPIscord)** — ByeDPI + sing-box mimarisi ve Türkiye ISS strateji listesi ilhamı
 
 ## Lisans
 

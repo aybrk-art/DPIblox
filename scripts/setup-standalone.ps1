@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 param(
     [switch]$ForceRetest,
     [switch]$NoPause
@@ -52,7 +52,7 @@ function Get-VerifiedZip {
 }
 
 Write-Host "============================================================" -ForegroundColor Cyan
-Write-Host "  DPIblox Bagimsiz Mod (DPIscord olmadan ByeDPI + sing-box)" -ForegroundColor Cyan
+Write-Host "  DPIblox Tunel Kurulumu (ByeDPI + sing-box — Discord+Roblox)" -ForegroundColor Cyan
 Write-Host "============================================================" -ForegroundColor Cyan
 
 # 1. ByeDPI (ciadpi.exe) indir
@@ -93,36 +93,23 @@ if (-not (Test-Path $SingboxCfg)) {
     throw "byedpi\sing-box.json bulunamadi!"
 }
 
-# 3. Strateji tespiti
+# 3. Strateji tespiti (Hem Discord hem Roblox icin dogrulanir!)
 $needStrategy = $ForceRetest -or (-not (Test-Path $SavedStrategyFile))
 if ($needStrategy) {
     if (-not (Test-Path $StrategiesFile)) {
         throw "byedpi\strategies.txt bulunamadi!"
     }
 
-    # Port 8848 veya 8849 mesgulse sadece kendi eski sureclerimizi temizle
-    foreach ($procName in @("ciadpi", "sing-box")) {
-        Get-Process -Name $procName -ErrorAction SilentlyContinue | ForEach-Object {
-            try {
-                if ($_.Path -and ($_.Path.StartsWith($ByedpiDir, [System.StringComparison]::OrdinalIgnoreCase))) {
-                    Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue
-                }
-            } catch {}
-        }
-    }
-    Start-Sleep -Milliseconds 300
+    Stop-Process -Name "ciadpi" -Force -ErrorAction SilentlyContinue
+    Stop-Process -Name "sing-box" -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 400
 
-    # sing-box'i tek sefer baslat (DoT DNS ile test yapabilmek icin)
-    $sbProc = $null
-    $listen8849 = Get-NetTCPConnection -LocalPort 8849 -State Listen -ErrorAction SilentlyContinue
-    if (-not $listen8849) {
-        $sbProc = Start-Process -FilePath $SingboxExe -ArgumentList "run -c `"$SingboxCfg`"" -WindowStyle Hidden -PassThru
-        Start-Sleep -Milliseconds 700
-    }
+    $sbProc = Start-Process -FilePath $SingboxExe -ArgumentList "run -c `"$SingboxCfg`"" -WindowStyle Hidden -PassThru
+    Start-Sleep -Milliseconds 700
 
     $strategies = Get-Content -Path $StrategiesFile | ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') }
     Write-Host ""
-    Write-Host "[*] ISS hattiniz icin en uygun Roblox DPI stratejisi araniyor ($($strategies.Count) aday)..." -ForegroundColor Yellow
+    Write-Host "[*] ISS hattiniz icin Discord + Roblox ortak stratejisi araniyor ($($strategies.Count) aday)..." -ForegroundColor Yellow
 
     $winningStrat = $null
     $idx = 0
@@ -135,18 +122,24 @@ if ($needStrategy) {
 
         $ok = $false
         if (-not $ciaProc.HasExited) {
-            $resp = & curl.exe -I -sS --socks5-hostname 127.0.0.1:8849 --connect-timeout 4 --max-time 6 https://www.roblox.com/ 2>$null | Select-Object -First 1
-            if ($resp -and $resp -match '^HTTP/') {
-                $respApi = & curl.exe -I -sS --socks5-hostname 127.0.0.1:8849 --connect-timeout 4 --max-time 6 https://apis.roblox.com/ 2>$null | Select-Object -First 1
-                if ($respApi -and $respApi -match '^HTTP/') {
-                    $ok = $true
+            $r1 = & curl.exe -I -sS --socks5-hostname 127.0.0.1:8849 --connect-timeout 4 --max-time 6 "https://updates.discord.com/distributions/app/manifests/latest?channel=stable&platform=win&arch=x64" 2>$null | Select-Object -First 1
+            if ($r1 -and $r1 -match '^HTTP/') {
+                $r2 = & curl.exe -I -sS --socks5-hostname 127.0.0.1:8849 --connect-timeout 4 --max-time 6 "https://discord.com/api/v9/experiments" 2>$null | Select-Object -First 1
+                if ($r2 -and $r2 -match '^HTTP/') {
+                    $r3 = & curl.exe -I -sS --socks5-hostname 127.0.0.1:8849 --connect-timeout 4 --max-time 6 "https://www.roblox.com/" 2>$null | Select-Object -First 1
+                    if ($r3 -and $r3 -match '^HTTP/') {
+                        $r4 = & curl.exe -I -sS --socks5-hostname 127.0.0.1:8849 --connect-timeout 4 --max-time 6 "https://apis.roblox.com/" 2>$null | Select-Object -First 1
+                        if ($r4 -and $r4 -match '^HTTP/') {
+                            $ok = $true
+                        }
+                    }
                 }
             }
         }
 
         if ($ok) {
             $winningStrat = $strat
-            Write-Host "[+] Calisan strateji bulundu: $winningStrat" -ForegroundColor Green
+            Write-Host "[+] Discord + Roblox icin calisan strateji bulundu: $winningStrat" -ForegroundColor Green
             [System.IO.File]::WriteAllText($SavedStrategyFile, $winningStrat, (New-Object System.Text.UTF8Encoding($false)))
             break
         } else {
@@ -167,5 +160,5 @@ if ($needStrategy) {
     }
 }
 
-Write-Host "[+] Bagimsiz DPIblox tuneli hazir! (127.0.0.1:8849)" -ForegroundColor Green
+Write-Host "[+] DPIblox tuneli hazir! (127.0.0.1:8849)" -ForegroundColor Green
 if (-not $NoPause) { Read-Host "Cikmak icin Enter'a basin" }

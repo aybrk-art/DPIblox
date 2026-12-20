@@ -3,65 +3,80 @@ param(
     [switch]$NoPause
 )
 
-$RootDir = Split-Path -Parent $PSScriptRoot
-$LocalByedpiDir = Join-Path $RootDir "byedpi"
+Write-Host "=== DPIblox v2.0 Durum Kontrolu ===" -ForegroundColor Cyan
 
-Write-Host "=== DPIblox Durum Kontrolu ===" -ForegroundColor Cyan
-
-# 1. DPI tunel portlari ve mod tespiti
+# 1. Portlar
 $p8848 = Get-NetTCPConnection -LocalPort 8848 -State Listen -ErrorAction SilentlyContinue
 $p8849 = Get-NetTCPConnection -LocalPort 8849 -State Listen -ErrorAction SilentlyContinue
-
-$modeLabel = "Bilinmiyor"
-if ($p8849) {
-    $sbProc = Get-Process -Id ($p8849 | Select-Object -First 1).OwningProcess -ErrorAction SilentlyContinue
-    if ($sbProc -and $sbProc.Path) {
-        if ($sbProc.Path.StartsWith($LocalByedpiDir, [System.StringComparison]::OrdinalIgnoreCase)) {
-            $modeLabel = "DPIblox Bagimsiz Mod"
-        } else {
-            $modeLabel = "DPIscord ile Ortak Mod"
-        }
-    }
-}
 
 if ($p8848) { Write-Host "[OK]   ciadpi.exe (ByeDPI) dinliyor      : Port 8848" -ForegroundColor Green }
 else        { Write-Host "[YOK]  ciadpi.exe calismiyor             : Port 8848" -ForegroundColor Red }
 
-if ($p8849) { Write-Host "[OK]   sing-box.exe dinliyor             : 127.0.0.1:8849 ($modeLabel)" -ForegroundColor Green }
+if ($p8849) { Write-Host "[OK]   sing-box.exe dinliyor             : 127.0.0.1:8849" -ForegroundColor Green }
 else        { Write-Host "[YOK]  sing-box.exe calismiyor           : 127.0.0.1:8849" -ForegroundColor Red }
 
 # 2. ProxiFyre servisi
 $svc = Get-Service -Name "ProxiFyreService" -ErrorAction SilentlyContinue
 if ($svc) {
     if ($svc.Status -eq 'Running') {
-        Write-Host "[OK]   ProxiFyreService                  : Calisiyor" -ForegroundColor Green
+        Write-Host "[OK]   ProxiFyreService                  : Calisiyor ($($svc.StartType))" -ForegroundColor Green
     } else {
-        Write-Host "[PASIF] ProxiFyreService                 : $($svc.Status)" -ForegroundColor Yellow
+        Write-Host "[PASIF] ProxiFyreService                 : $($svc.Status) ($($svc.StartType))" -ForegroundColor Yellow
     }
 } else {
     Write-Host "[YOK]  ProxiFyreService kurulu degil (1-Kurulum.bat calistirin)" -ForegroundColor Yellow
 }
 
-# 3. GoodbyeDPI cakisma uyarisi
-$gdpi = Get-Process -Name "goodbyedpi" -ErrorAction SilentlyContinue
-if ($gdpi) {
-    Write-Host "[UYARI] goodbyedpi.exe hala arka planda calisiyor!" -ForegroundColor Yellow
-    Write-Host "        Kurulumu test ettikten sonra diger oyunlari etkilememesi icin kapatabilirsiniz." -ForegroundColor DarkYellow
+# 3. Sag alt tepsi uygulamasi
+$tray = Get-Process -Name "DPIblox" -ErrorAction SilentlyContinue
+if ($tray) { Write-Host "[OK]   DPIblox Tepsi (Sag Alt Simge)     : Calisiyor" -ForegroundColor Green }
+else       { Write-Host "[PASIF] DPIblox Tepsi (Sag Alt Simge)    : Kapali" -ForegroundColor Yellow }
+
+# 4. Otomatik baslatma gorevleri
+$tTunnel = Get-ScheduledTask -TaskName "DPIblox-Tunnel" -ErrorAction SilentlyContinue
+$tTray = Get-ScheduledTask -TaskName "DPIblox-Tray" -ErrorAction SilentlyContinue
+if ($tTunnel -and $tTray) {
+    Write-Host "[OK]   Windows Acilisinda Otomatik       : Aktif (Tunnel + Tepsi)" -ForegroundColor Green
 } else {
-    Write-Host "[OK]   goodbyedpi.exe                    : Kapali (cakisma yok)" -ForegroundColor Green
+    Write-Host "[PASIF] Windows Acilisinda Otomatik      : Kapali" -ForegroundColor Yellow
 }
 
-# 4. Tunel uzerinden Roblox erisim testi
+# 5. Cakisma kontrolu
+$gdpi = Get-Process -Name "goodbyedpi", "winws" -ErrorAction SilentlyContinue
+if ($gdpi) {
+    Write-Host "[UYARI] Cakisan DPI araci calisiyor      : $($gdpi.Name -join ', ')" -ForegroundColor Yellow
+} else {
+    Write-Host "[OK]   Cakisan DPI araci                 : Yok" -ForegroundColor Green
+}
+
+# 6. RAM Kullanimi
+Write-Host ""
+Write-Host "[*] Toplam Arka Plan RAM Kullanimi:" -ForegroundColor Cyan
+$totalRam = 0.0
+foreach ($name in @("ciadpi", "sing-box", "ProxiFyre", "DPIblox")) {
+    $procs = Get-Process -Name $name -ErrorAction SilentlyContinue
+    if ($procs) {
+        $mb = [math]::Round((($procs | Measure-Object WorkingSet64 -Sum).Sum / 1MB), 1)
+        $totalRam += $mb
+        Write-Host ("    {0,-16} : {1,5:N1} MB" -f "$name.exe", $mb) -ForegroundColor Gray
+    }
+}
+Write-Host ("    {0,-16} : {1,5:N1} MB" -f "TOPLAM", $totalRam) -ForegroundColor White
+
+# 7. Canli erisim testi (Discord + Roblox)
 if ($p8849) {
     Write-Host ""
-    Write-Host "[*] 127.0.0.1:8849 uzerinden Roblox testi yapiliyor..." -ForegroundColor Cyan
-    $r1 = & curl.exe -I -sS --socks5-hostname 127.0.0.1:8849 --connect-timeout 6 https://www.roblox.com/ 2>&1 | Select-Object -First 1
-    $r2 = & curl.exe -I -sS --socks5-hostname 127.0.0.1:8849 --connect-timeout 6 https://apis.roblox.com/ 2>&1 | Select-Object -First 1
-    Write-Host "    www.roblox.com  -> $r1" -ForegroundColor White
-    Write-Host "    apis.roblox.com -> $r2" -ForegroundColor White
-} else {
-    Write-Host ""
-    Write-Host "[!] Tunel calismiyor. 2-Tunel-Baslat-Discordsuz.bat veya 1-Kurulum.bat calistirin." -ForegroundColor Yellow
+    Write-Host "[*] 127.0.0.1:8849 uzerinden Discord + Roblox testi:" -ForegroundColor Cyan
+    $tests = @(
+        @{ Label = "updates.discord.com"; Url = "https://updates.discord.com/distributions/app/manifests/latest?channel=stable&platform=win&arch=x64" },
+        @{ Label = "discord.com";         Url = "https://discord.com/api/v9/experiments" },
+        @{ Label = "www.roblox.com";      Url = "https://www.roblox.com/" },
+        @{ Label = "apis.roblox.com";     Url = "https://apis.roblox.com/" }
+    )
+    foreach ($t in $tests) {
+        $resp = & curl.exe -I -sS --socks5 127.0.0.1:8849 --connect-timeout 5 --max-time 7 $t.Url 2>&1 | Select-Object -First 1
+        Write-Host ("    {0,-22} -> {1}" -f $t.Label, $resp) -ForegroundColor White
+    }
 }
 
 if (-not $NoPause) {
