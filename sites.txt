@@ -1,0 +1,21 @@
+# DPIblox Tarayici Site Listesi (Opera GX, Chrome, Edge, Brave, Vivaldi)
+# Her satira bir alan adi yazin (alt alan adlari otomatik dahil olur).
+# Degisiklik yapip kaydettiginizde DPIblox otomatik olarak yeniler.
+# Diger tum siteler ve oyunlar normal internetinizden (DIRECT) cikar.
+
+# Gofile
+gofile.io
+
+# Roblox & Roblox Studio Web
+roblox.com
+rbxcdn.com
+robloxlabs.com
+rblx.co
+rbx.com
+
+# Discord Web
+discord.com
+discordapp.com
+discordapp.net
+discord.gg
+discord.media

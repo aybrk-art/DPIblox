@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -6,6 +7,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.NetworkInformation;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.ServiceProcess;
@@ -13,6 +15,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using Microsoft.Win32;
 
 namespace DPIbloxTray
 {
@@ -20,6 +23,174 @@ namespace DPIbloxTray
     {
         [DllImport("user32.dll", CharSet = CharSet.Auto)]
         public static extern bool DestroyIcon(IntPtr handle);
+
+        [DllImport("wininet.dll", SetLastError = true)]
+        public static extern bool InternetSetOption(IntPtr hInternet, int dwOption, IntPtr lpBuffer, int dwBufferLength);
+
+        public const int INTERNET_OPTION_SETTINGS_CHANGED = 39;
+        public const int INTERNET_OPTION_REFRESH = 37;
+    }
+
+    sealed class PacServer : IDisposable
+    {
+        private readonly int _port;
+        private readonly int _proxyPort;
+        private readonly string _sitesFile;
+        private TcpListener _listener;
+        private volatile bool _running;
+        private string _pacBody = "function FindProxyForURL(url, host) { return \"DIRECT\"; }";
+        private List<string> _domains = new List<string>();
+        private readonly object _lock = new object();
+
+        public int DomainCount { get { lock (_lock) { return _domains.Count; } } }
+        public bool IsRunning { get { return _running; } }
+
+        public PacServer(int port, int proxyPort, string sitesFile)
+        {
+            _port = port;
+            _proxyPort = proxyPort;
+            _sitesFile = sitesFile;
+            ReloadSites();
+        }
+
+        public void ReloadSites()
+        {
+            var list = new List<string>();
+            try
+            {
+                if (File.Exists(_sitesFile))
+                {
+                    foreach (var raw in File.ReadAllLines(_sitesFile, Encoding.UTF8))
+                    {
+                        var line = raw.Trim();
+                        if (string.IsNullOrEmpty(line) || line.StartsWith("#") || line.StartsWith("//"))
+                            continue;
+                        line = line.ToLowerInvariant();
+                        if (line.StartsWith("http://")) line = line.Substring(7);
+                        if (line.StartsWith("https://")) line = line.Substring(8);
+                        int slash = line.IndexOf('/');
+                        if (slash >= 0) line = line.Substring(0, slash);
+                        line = line.Trim().TrimStart('*', '.');
+                        if (!string.IsNullOrEmpty(line) && !list.Contains(line))
+                            list.Add(line);
+                    }
+                }
+            }
+            catch { }
+
+            if (list.Count == 0)
+            {
+                list.AddRange(new[] { "gofile.io", "roblox.com", "rbxcdn.com", "robloxlabs.com", "discord.com", "discordapp.com", "discordapp.net", "discord.gg" });
+            }
+
+            var sb = new StringBuilder();
+            sb.AppendLine("function FindProxyForURL(url, host) {");
+            sb.AppendLine("  var h = (host || \"\").toLowerCase();");
+            sb.Append("  var domains = [");
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (i > 0) sb.Append(", ");
+                sb.Append('"').Append(list[i].Replace("\\", "").Replace("\"", "")).Append('"');
+            }
+            sb.AppendLine("];");
+            sb.AppendLine("  for (var i = 0; i < domains.length; i++) {");
+            sb.AppendLine("    var d = domains[i];");
+            sb.AppendLine("    if (h === d || dnsDomainIs(h, \".\" + d)) {");
+            sb.AppendLine("      return \"PROXY 127.0.0.1:" + _proxyPort + "; DIRECT\";");
+            sb.AppendLine("    }");
+            sb.AppendLine("  }");
+            sb.AppendLine("  return \"DIRECT\";");
+            sb.AppendLine("}");
+
+            lock (_lock)
+            {
+                _domains = list;
+                _pacBody = sb.ToString();
+            }
+        }
+
+        public void Start()
+        {
+            if (_running) return;
+            try
+            {
+                _listener = new TcpListener(IPAddress.Loopback, _port);
+                _listener.Start();
+                _running = true;
+                Task.Run((Action)AcceptLoop);
+            }
+            catch
+            {
+                _running = false;
+            }
+        }
+
+        private void AcceptLoop()
+        {
+            while (_running)
+            {
+                try
+                {
+                    var client = _listener.AcceptTcpClient();
+                    Task.Run(() => HandleClient(client));
+                }
+                catch
+                {
+                    if (!_running) break;
+                    Thread.Sleep(100);
+                }
+            }
+        }
+
+        private void HandleClient(TcpClient client)
+        {
+            using (client)
+            {
+                try
+                {
+                    client.ReceiveTimeout = 2000;
+                    client.SendTimeout = 2000;
+                    using (var stream = client.GetStream())
+                    {
+                        var buf = new byte[1024];
+                        int read = 0;
+                        try { read = stream.Read(buf, 0, buf.Length); } catch { }
+                        if (read <= 0) return;
+
+                        string body;
+                        lock (_lock) { body = _pacBody; }
+                        byte[] bodyBytes = Encoding.UTF8.GetBytes(body);
+
+                        string header =
+                            "HTTP/1.1 200 OK\r\n" +
+                            "Content-Type: application/x-ns-proxy-autoconfig; charset=utf-8\r\n" +
+                            "Cache-Control: no-cache, no-store, must-revalidate\r\n" +
+                            "Pragma: no-cache\r\n" +
+                            "Expires: 0\r\n" +
+                            "Content-Length: " + bodyBytes.Length + "\r\n" +
+                            "Connection: close\r\n\r\n";
+
+                        byte[] headerBytes = Encoding.ASCII.GetBytes(header);
+                        stream.Write(headerBytes, 0, headerBytes.Length);
+                        stream.Write(bodyBytes, 0, bodyBytes.Length);
+                        stream.Flush();
+                    }
+                }
+                catch { }
+            }
+        }
+
+        public void Stop()
+        {
+            _running = false;
+            try { if (_listener != null) _listener.Stop(); } catch { }
+            _listener = null;
+        }
+
+        public void Dispose()
+        {
+            Stop();
+        }
     }
 
     class TrayApp : ApplicationContext
@@ -31,11 +202,17 @@ namespace DPIbloxTray
         private readonly string _singboxExe;
         private readonly string _singboxCfg;
         private readonly string _strategyFile;
+        private readonly string _sitesFile;
+
+        private readonly PacServer _pacServer;
+        private FileSystemWatcher _sitesWatcher;
 
         private readonly NotifyIcon _trayIcon;
         private readonly ContextMenuStrip _menu;
         private readonly ToolStripMenuItem _miHeader;
         private readonly ToolStripMenuItem _miToggle;
+        private readonly ToolStripMenuItem _miBrowserPac;
+        private readonly ToolStripMenuItem _miEditSites;
         private readonly ToolStripMenuItem _miRestart;
         private readonly ToolStripMenuItem _miTest;
         private readonly ToolStripMenuItem _miRetest;
@@ -46,15 +223,18 @@ namespace DPIbloxTray
 
         private readonly System.Windows.Forms.Timer _watchdogTimer;
         private bool _desiredActive = true;
+        private bool _browserPacEnabled = true;
         private bool _busy = false;
         private Icon _currentIcon = null;
         private int _lastIconState = -1; // 0=stopped, 1=partial, 2=active
 
         private const string ServiceName = "ProxiFyreService";
-        private const string TaskTunnelName = "DPIblox-Tunnel";
         private const string TaskTrayName = "DPIblox-Tray";
+        private const string RegInternetSettings = @"Software\Microsoft\Windows\CurrentVersion\Internet Settings";
         private const int PortCiadpi = 8848;
         private const int PortSingbox = 8849;
+        private const int PortPac = 8850;
+        private const string PacUrlPrefix = "http://127.0.0.1:8850/proxy.pac";
 
         public TrayApp(bool noAutostart)
         {
@@ -65,13 +245,19 @@ namespace DPIbloxTray
             _singboxExe = Path.Combine(_byedpiDir, "sing-box.exe");
             _singboxCfg = Path.Combine(_byedpiDir, "sing-box.json");
             _strategyFile = Path.Combine(_byedpiDir, "strategy.txt");
+            _sitesFile = Path.Combine(_rootDir, "sites.txt");
+
+            _pacServer = new PacServer(PortPac, PortSingbox, _sitesFile);
+            SetupSitesWatcher();
 
             _menu = new ContextMenuStrip();
 
-            _miHeader = new ToolStripMenuItem("DPIblox v2.0 — Baslatiliyor...") { Enabled = false };
+            _miHeader = new ToolStripMenuItem("DPIblox v2.1 — Baslatiliyor...") { Enabled = false };
             _miToggle = new ToolStripMenuItem("Korumayi Durdur", null, OnToggleClick);
+            _miBrowserPac = new ToolStripMenuItem("Tarayici Destegi (Gofile + Roblox Web)", null, OnBrowserPacToggleClick) { Checked = true };
+            _miEditSites = new ToolStripMenuItem("Tarayici Site Listesini Duzenle (sites.txt)", null, OnEditSitesClick);
             _miRestart = new ToolStripMenuItem("Tuneli Yeniden Baslat", null, OnRestartClick);
-            _miTest = new ToolStripMenuItem("Baglanti Testi (Discord + Roblox)", null, OnTestClick);
+            _miTest = new ToolStripMenuItem("Baglanti Testi (Discord + Roblox + Gofile)", null, OnTestClick);
             _miRetest = new ToolStripMenuItem("Stratejiyi Yeniden Bul", null, OnRetestClick);
             _miStatus = new ToolStripMenuItem("Durum ve RAM Bilgisi", null, OnStatusClick);
             _miAutostart = new ToolStripMenuItem("Windows Acilisinda Baslat", null, OnAutostartClick);
@@ -81,6 +267,8 @@ namespace DPIbloxTray
             _menu.Items.Add(_miHeader);
             _menu.Items.Add(new ToolStripSeparator());
             _menu.Items.Add(_miToggle);
+            _menu.Items.Add(_miBrowserPac);
+            _menu.Items.Add(_miEditSites);
             _menu.Items.Add(_miRestart);
             _menu.Items.Add(_miTest);
             _menu.Items.Add(_miRetest);
@@ -114,6 +302,96 @@ namespace DPIbloxTray
                 _desiredActive = IsPortListening(PortSingbox);
                 RefreshUi();
             }
+        }
+
+        private void SetupSitesWatcher()
+        {
+            try
+            {
+                _sitesWatcher = new FileSystemWatcher(_rootDir, "sites.txt")
+                {
+                    NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.CreationTime | NotifyFilters.FileName,
+                    EnableRaisingEvents = true
+                };
+                FileSystemEventHandler handler = (s, e) =>
+                {
+                    Thread.Sleep(250);
+                    _pacServer.ReloadSites();
+                    if (_desiredActive && _browserPacEnabled)
+                    {
+                        EnableWindowsPac();
+                        ShowBalloon("DPIblox Site Listesi", "sites.txt yenilendi (" + _pacServer.DomainCount + " alan adi aktif).", ToolTipIcon.Info);
+                    }
+                    RefreshUi();
+                };
+                _sitesWatcher.Changed += handler;
+                _sitesWatcher.Created += handler;
+            }
+            catch { }
+        }
+
+        private static void NotifyProxySettingsChanged()
+        {
+            try
+            {
+                NativeMethods.InternetSetOption(IntPtr.Zero, NativeMethods.INTERNET_OPTION_SETTINGS_CHANGED, IntPtr.Zero, 0);
+                NativeMethods.InternetSetOption(IntPtr.Zero, NativeMethods.INTERNET_OPTION_REFRESH, IntPtr.Zero, 0);
+            }
+            catch { }
+        }
+
+        private void EnableWindowsPac()
+        {
+            try
+            {
+                _pacServer.ReloadSites();
+                _pacServer.Start();
+                using (var key = Registry.CurrentUser.OpenSubKey(RegInternetSettings, true))
+                {
+                    if (key != null)
+                    {
+                        string ver = DateTime.UtcNow.Ticks.ToString();
+                        key.SetValue("AutoConfigURL", PacUrlPrefix + "?v=" + ver, RegistryValueKind.String);
+                    }
+                }
+                NotifyProxySettingsChanged();
+            }
+            catch { }
+        }
+
+        private void DisableWindowsPac()
+        {
+            try
+            {
+                using (var key = Registry.CurrentUser.OpenSubKey(RegInternetSettings, true))
+                {
+                    if (key != null)
+                    {
+                        var cur = key.GetValue("AutoConfigURL") as string;
+                        if (!string.IsNullOrEmpty(cur) && cur.StartsWith(PacUrlPrefix, StringComparison.OrdinalIgnoreCase))
+                        {
+                            key.DeleteValue("AutoConfigURL", false);
+                        }
+                    }
+                }
+                NotifyProxySettingsChanged();
+            }
+            catch { }
+            _pacServer.Stop();
+        }
+
+        private static bool IsWindowsPacConfigured()
+        {
+            try
+            {
+                using (var key = Registry.CurrentUser.OpenSubKey(RegInternetSettings, false))
+                {
+                    if (key == null) return false;
+                    var cur = key.GetValue("AutoConfigURL") as string;
+                    return !string.IsNullOrEmpty(cur) && cur.StartsWith(PacUrlPrefix, StringComparison.OrdinalIgnoreCase);
+                }
+            }
+            catch { return false; }
         }
 
         private static bool IsAdministrator()
@@ -194,12 +472,18 @@ namespace DPIbloxTray
                 // 3. Ensure ProxiFyreService is running
                 EnsureServiceRunning();
 
+                // 4. Enable local PAC server for browser sites (Gofile + Roblox Web + Discord Web)
+                if (_browserPacEnabled)
+                {
+                    EnableWindowsPac();
+                }
+
                 if (showBalloon)
                 {
                     bool ok = IsPortListening(PortCiadpi) && IsPortListening(PortSingbox) && GetServiceStatus() == ServiceControllerStatus.Running;
                     ShowBalloon(
                         "DPIblox",
-                        ok ? "Aktif! Discord, Roblox ve Roblox Studio hazir." : "Baslatildi ancak bazi bilesenler eksik olabilir (Durum'u kontrol edin).",
+                        ok ? "Aktif! Discord, Roblox, Studio ve Tarayici (Gofile/Roblox) hazir." : "Baslatildi ancak bazi bilesenler eksik olabilir (Durum'u kontrol edin).",
                         ok ? ToolTipIcon.Info : ToolTipIcon.Warning
                     );
                 }
@@ -221,6 +505,7 @@ namespace DPIbloxTray
             _busy = true;
             try
             {
+                DisableWindowsPac();
                 StopService();
                 KillProcessByName("sing-box");
                 KillProcessByName("ciadpi");
@@ -380,6 +665,10 @@ namespace DPIbloxTray
                         EnsureStarted(false);
                         return;
                     }
+                    if (_browserPacEnabled && (!_pacServer.IsRunning || !IsWindowsPacConfigured()))
+                    {
+                        EnableWindowsPac();
+                    }
                 }
                 RefreshUi();
             });
@@ -400,6 +689,38 @@ namespace DPIbloxTray
             }
         }
 
+        private void OnBrowserPacToggleClick(object sender, EventArgs e)
+        {
+            _browserPacEnabled = !_browserPacEnabled;
+            if (_browserPacEnabled && _desiredActive)
+            {
+                EnableWindowsPac();
+                ShowBalloon("DPIblox Tarayici Destegi", "Acik! Gofile, Roblox ve Discord siteleri tarayicilarda (Opera/Chrome/Edge) otomatik acilir.", ToolTipIcon.Info);
+            }
+            else
+            {
+                DisableWindowsPac();
+                ShowBalloon("DPIblox Tarayici Destegi", "Kapali. Tarayicilar tamamen dogrudan internete baglanir.", ToolTipIcon.Info);
+            }
+            RefreshUi();
+        }
+
+        private void OnEditSitesClick(object sender, EventArgs e)
+        {
+            try
+            {
+                if (!File.Exists(_sitesFile))
+                {
+                    File.WriteAllText(_sitesFile,
+                        "# Her satira bir alan adi yazin (alt alan adlari otomatik dahil olur).\r\n" +
+                        "gofile.io\r\nroblox.com\r\nrbxcdn.com\r\nrobloxlabs.com\r\nrblx.co\r\nrbx.com\r\ndiscord.com\r\ndiscordapp.com\r\ndiscordapp.net\r\ndiscord.gg\r\ndiscord.media\r\n",
+                        Encoding.UTF8);
+                }
+                Process.Start("notepad.exe", "\"" + _sitesFile + "\"");
+            }
+            catch { }
+        }
+
         private void OnRestartClick(object sender, EventArgs e)
         {
             if (_busy) return;
@@ -416,19 +737,19 @@ namespace DPIbloxTray
         {
             Task.Run(() =>
             {
-                ShowBalloon("DPIblox", "Discord ve Roblox baglantisi test ediliyor...", ToolTipIcon.Info);
+                ShowBalloon("DPIblox", "Discord, Roblox ve Gofile baglantisi test ediliyor...", ToolTipIcon.Info);
                 string dUpd = TestUrl("https://updates.discord.com/distributions/app/manifests/latest?channel=stable&platform=win&arch=x64");
                 string dApi = TestUrl("https://discord.com/api/v9/experiments");
                 string rWeb = TestUrl("https://www.roblox.com/");
-                string rApi = TestUrl("https://apis.roblox.com/");
+                string gWeb = TestUrl("https://gofile.io/");
 
                 string summary =
                     "Discord Update : " + dUpd + "\n" +
                     "Discord API    : " + dApi + "\n" +
                     "Roblox Web     : " + rWeb + "\n" +
-                    "Roblox API     : " + rApi;
+                    "Gofile         : " + gWeb;
 
-                bool allOk = dUpd.StartsWith("OK") && dApi.StartsWith("OK") && rWeb.StartsWith("OK") && rApi.StartsWith("OK");
+                bool allOk = dUpd.StartsWith("OK") && dApi.StartsWith("OK") && rWeb.StartsWith("OK") && gWeb.StartsWith("OK");
                 ShowBalloon(
                     allOk ? "DPIblox Test: BASARILI" : "DPIblox Test: SORUN VAR",
                     summary,
@@ -444,7 +765,7 @@ namespace DPIbloxTray
                 var psi = new ProcessStartInfo
                 {
                     FileName = "curl.exe",
-                    Arguments = "-I -sS --socks5 127.0.0.1:8849 --connect-timeout 4 --max-time 6 \"" + url + "\"",
+                    Arguments = "-I -sS -x http://127.0.0.1:8849 --connect-timeout 4 --max-time 6 \"" + url + "\"",
                     UseShellExecute = false,
                     CreateNoWindow = true,
                     RedirectStandardOutput = true,
@@ -455,9 +776,12 @@ namespace DPIbloxTray
                     string outStr = p.StandardOutput.ReadToEnd();
                     string errStr = p.StandardError.ReadToEnd();
                     p.WaitForExit(7000);
-                    string firstLine = (outStr ?? "").Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
-                    if (firstLine.StartsWith("HTTP/"))
-                        return "OK (" + firstLine.Trim() + ")";
+                    string lastHttp = (outStr ?? "")
+                        .Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+                        .Where(l => l.StartsWith("HTTP/"))
+                        .LastOrDefault() ?? "";
+                    if (!string.IsNullOrEmpty(lastHttp))
+                        return "OK (" + lastHttp.Trim() + ")";
                     string errLine = (errStr ?? "").Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "Zaman asimi";
                     return "HATA (" + errLine + ")";
                 }
@@ -530,6 +854,7 @@ namespace DPIbloxTray
         {
             bool p8848 = IsPortListening(PortCiadpi);
             bool p8849 = IsPortListening(PortSingbox);
+            bool pacOk = _pacServer.IsRunning && IsWindowsPacConfigured();
             var svcStatus = GetServiceStatus();
             string strat = ReadStrategy();
 
@@ -540,18 +865,19 @@ namespace DPIbloxTray
             double totalRam = Math.Round(ramCiadpi + ramSingbox + ramProxiFyre + ramTray, 1);
 
             string info =
-                "DPIblox v2.0 — Birlesik Sistem (Discord + Roblox + Studio)\n" +
-                "--------------------------------------------------\n" +
-                "ByeDPI (Port 8848)   : " + (p8848 ? "Calisiyor" : "Kapali") + " (" + ramCiadpi.ToString("0.0") + " MB)\n" +
-                "sing-box (Port 8849) : " + (p8849 ? "Calisiyor" : "Kapali") + " (" + ramSingbox.ToString("0.0") + " MB)\n" +
-                "ProxiFyreService     : " + (svcStatus.HasValue ? svcStatus.Value.ToString() : "Kurulu Degil") + " (" + ramProxiFyre.ToString("0.0") + " MB)\n" +
-                "DPIblox Tepsi (Tray) : Calisiyor (" + ramTray.ToString("0.0") + " MB)\n" +
-                "--------------------------------------------------\n" +
-                "Toplam RAM Kullanimi : ~" + totalRam.ToString("0.0") + " MB\n" +
-                "Aktif Strateji       : " + strat + "\n" +
-                "Otomatik Baslatma    : " + (IsAutostartEnabled() ? "Acik" : "Kapali") + "\n" +
-                "Yonetici Yetkisi     : " + (IsAdministrator() ? "Evet (UAC'siz kontrol)" : "Hayir") + "\n\n" +
-                "Diger oyunlara (CS2, Valorant, LoL vb.) etkisi: 0 ms (Whitelist)";
+                "DPIblox v2.1 — Birlesik Sistem (Discord + Roblox + Studio + Gofile)\n" +
+                "------------------------------------------------------------------\n" +
+                "ByeDPI (Port 8848)      : " + (p8848 ? "Calisiyor" : "Kapali") + " (" + ramCiadpi.ToString("0.0") + " MB)\n" +
+                "sing-box (Port 8849)    : " + (p8849 ? "Calisiyor" : "Kapali") + " (" + ramSingbox.ToString("0.0") + " MB)\n" +
+                "ProxiFyreService        : " + (svcStatus.HasValue ? svcStatus.Value.ToString() : "Kurulu Degil") + " (" + ramProxiFyre.ToString("0.0") + " MB)\n" +
+                "Tarayici PAC (Port 8850): " + (pacOk ? ("Aktif (" + _pacServer.DomainCount + " site)") : "Kapali") + "\n" +
+                "DPIblox Tepsi (Tray)    : Calisiyor (" + ramTray.ToString("0.0") + " MB)\n" +
+                "------------------------------------------------------------------\n" +
+                "Toplam RAM Kullanimi    : ~" + totalRam.ToString("0.0") + " MB\n" +
+                "Aktif Strateji          : " + strat + "\n" +
+                "Otomatik Baslatma       : " + (IsAutostartEnabled() ? "Acik" : "Kapali") + "\n" +
+                "Yonetici Yetkisi        : " + (IsAdministrator() ? "Evet (UAC'siz kontrol)" : "Hayir") + "\n\n" +
+                "Diger oyunlar ve siteler: 0 ms etki (Sadece whitelist)";
 
             MessageBox.Show(info, "DPIblox Durum", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
@@ -580,7 +906,9 @@ namespace DPIbloxTray
         {
             _desiredActive = false;
             _watchdogTimer.Stop();
+            try { if (_sitesWatcher != null) _sitesWatcher.Dispose(); } catch { }
             StopAll(false);
+            _pacServer.Dispose();
             _trayIcon.Visible = false;
             _trayIcon.Dispose();
             if (_currentIcon != null)
@@ -610,7 +938,7 @@ namespace DPIbloxTray
             if (p8848 && p8849 && svcOk)
             {
                 state = 2;
-                statusText = "Aktif (Discord + Roblox + Studio)";
+                statusText = "Aktif (Discord + Roblox + Gofile)";
             }
             else if (p8848 || p8849 || svcOk)
             {
@@ -624,8 +952,9 @@ namespace DPIbloxTray
             }
 
             SetTrayIconState(state);
-            _miHeader.Text = "DPIblox v2.0 — " + statusText;
+            _miHeader.Text = "DPIblox v2.1 — " + statusText;
             _miToggle.Text = _desiredActive ? "Korumayi Durdur" : "Korumayi Baslat";
+            _miBrowserPac.Checked = _browserPacEnabled && _pacServer.IsRunning && IsWindowsPacConfigured();
             _miAutostart.Checked = autostart;
 
             string tip = "DPIblox — " + statusText;

@@ -12,7 +12,15 @@ Write-Host "=== DPIblox Kaldiriliyor ===" -ForegroundColor Yellow
 # 1. Otomatik baslatma gorevlerini kaldir
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "manage-autostart.ps1") -Disable
 
-# 2. Surecleri ve servisi durdur
+# 2. Tarayici PAC ayarini temizle (sadece DPIblox tarafindan eklendiyse)
+$regPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings"
+$pacUrl = (Get-ItemProperty -Path $regPath -Name AutoConfigURL -ErrorAction SilentlyContinue).AutoConfigURL
+if ($pacUrl -and $pacUrl -like "http://127.0.0.1:8850/proxy.pac*") {
+    Remove-ItemProperty -Path $regPath -Name AutoConfigURL -ErrorAction SilentlyContinue
+    Write-Host "[+] Tarayici PAC (AutoConfigURL) ayari temizlendi." -ForegroundColor Green
+}
+
+# 3. Surecleri ve servisi durdur
 Stop-Process -Name "DPIblox" -Force -ErrorAction SilentlyContinue
 Stop-Process -Name "sing-box" -Force -ErrorAction SilentlyContinue
 Stop-Process -Name "ciadpi" -Force -ErrorAction SilentlyContinue
@@ -25,6 +33,6 @@ if ($svc) {
 }
 
 Write-Host ""
-Write-Host "[+] DPIblox otomatik baslatma ve arka plan surecleri kaldirildi." -ForegroundColor Green
+Write-Host "[+] DPIblox otomatik baslatma, tarayici PAC ayari ve arka plan surecleri kaldirildi." -ForegroundColor Green
 Write-Host "    Isterseniz Windows Ayarlar > Uygulamalar uzerinden ProxiFyre'i da kaldirabilirsiniz." -ForegroundColor Gray
 Read-Host "Cikmak icin Enter'a basin"

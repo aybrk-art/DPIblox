@@ -49,8 +49,8 @@ function Get-ProxiFyreDir {
 }
 
 Write-Host "==================================================================" -ForegroundColor Cyan
-Write-Host "  DPIblox v2.0 Kurulumu — Birlesik Otomatik Sistem" -ForegroundColor Cyan
-Write-Host "  Discord + Roblox + Roblox Studio | Sag Alt Tepsi | 0 ms Oyun Pingi" -ForegroundColor Cyan
+Write-Host "  DPIblox v2.1 Kurulumu — Birlesik Otomatik Sistem" -ForegroundColor Cyan
+Write-Host "  Discord + Roblox + Studio + Tarayici (Gofile/Roblox) | 0 ms Ping" -ForegroundColor Cyan
 Write-Host "==================================================================" -ForegroundColor Cyan
 Write-Host ""
 
@@ -149,7 +149,9 @@ Write-Host "[4/6] Yerel ByeDPI + sing-box tuneli hazirlaniyor..." -ForegroundCol
 # 5. Sistem tepsisi uygulamasi (DPIblox.exe) + Windows acilisinda otomatik baslatma
 Write-Host ""
 Write-Host "[5/6] Sag alt sistem tepsisi (DPIblox.exe) ve otomatik baslatma kuruluyor..." -ForegroundColor Yellow
-if (-not (Test-Path $TrayExe)) {
+$srcTray = Join-Path $RootDir "src\DPIbloxTray.cs"
+$needBuild = (-not (Test-Path $TrayExe)) -or ((Test-Path $srcTray) -and ((Get-Item $srcTray).LastWriteTimeUtc -gt (Get-Item $TrayExe).LastWriteTimeUtc))
+if ($needBuild) {
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "build-tray.ps1")
 }
 

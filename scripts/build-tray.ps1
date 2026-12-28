@@ -1,9 +1,12 @@
 #Requires -Version 5.1
+param(
+    [string]$OutFile = ""
+)
 $ErrorActionPreference = 'Stop'
 
 $RootDir = Split-Path -Parent $PSScriptRoot
 $SrcFile = Join-Path $RootDir "src\DPIbloxTray.cs"
-$OutExe = Join-Path $RootDir "DPIblox.exe"
+$OutExe = if ([string]::IsNullOrWhiteSpace($OutFile)) { Join-Path $RootDir "DPIblox.exe" } else { $OutFile }
 
 $csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 if (-not (Test-Path $csc)) {
